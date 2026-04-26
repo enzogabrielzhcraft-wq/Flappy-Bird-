@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Bird Original</title>
+    <script src="https://cdn.jsdelivr.net/npm/howler@2.2.3/dist/howler.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background: linear-gradient(to bottom, #1a2a6c, #b21f1f, #1a2a6c);
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            border: 4px solid #fff;
+            border-radius: 10px;
+            box-shadow: 0 0 40px rgba(0,0,0,0.7);
+            cursor: pointer;
+            -webkit-tap-highlight-color: transparent;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="400" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // === CONFIGURAÇÕES ===
+        const GRAVITY = 0.45;
+        const JUMP_FORCE = -9.5;
+        const PIPE_SPEED = 2.8;
+        const PIPE_GAP = 160;
+        const PIPE_WIDTH = 65;
+
+        // === ESTADOS ===
+        const STATE_MENU = 0;
+        const STATE_PLAYING = 1;
+        const STATE_GAMEOVER = 2;
+        let gameState = STATE_MENU;
+
+        // === PÁSSARO ===
+        let birdY, birdX, velocity, rotation;
+        const birdRadius = 14; // Hitbox ajustada
+
+        // === CANOS ===
+        let pipes = [];
+        let frameCount = 0;
+
+        // === PONTOS ===
+        let score = 0;
+        let highScore = localStorage.getItem('flappyHighScore') || 0;
+
+        // === FUNDO ===
+        let bgX = 0;
+        const bgSpeed = 0.4;
+
+        // === DESENHAR PÁSSARO IGUAL AO ORIGINAL ===
+        function drawBird(x, y) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+
+            // Corpo Amarelo Redondo
+            ctx.fillStyle = '#FDD835';
+            ctx.beginPath();
+            ctx.arc(0, 0, 18, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Contorno do corpo
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            // Asa
+            ctx.fillStyle = '#E6B800';
+            ctx.beginPath();
+            ctx.ellipse(2, 4, 10, 7, 0.2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.stroke();
+
+            // Rosto / Cabeça
+            ctx.fillStyle = '#FDD835';
+            ctx.beginPath();
+            ctx.arc(12, -6, 12, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.stroke();
+
+            // Olho Branco Grande
+            ctx.fillStyle = '#FFF';
+            ctx.beginPath();
+            ctx.arc(17, -8, 4, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Pupila Preta
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(18.5, -8, 2, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Bico Laranja
+            ctx.fillStyle = '#FF6D00';
+            ctx.beginPath();
+            ctx.moveTo(22, -5);
+            ctx.lineTo(30, -2);
+            ctx.lineTo(22, 2);
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.stroke();
+
+            // Cauda
+            ctx.fillStyle = '#FDD835';
+            ctx.beginPath();
+            ctx.moveTo(-15, -2);
+            ctx.lineTo(-25, -8);
+            ctx.lineTo(-25, 4);
+            ctx.fill();
+            ctx.strokeStyle = '#333';
+            ctx.stroke();
+
+            ctx.restore();
+
+            // Sombra no chão
+            ctx.fillStyle = 'rgba(0,0,0,0.15)';
+            ctx.beginPath();
+            ctx.ellipse(x, canvas.height - 15, 25, 5, 0, 0, Math.PI * 2);
+            ctx.fill();
+        }
+
+        // === DESENHAR CANOS COM GRADIENTE E SOMBRA ===
+        function drawPipe(pipe) {
+            // Gradiente Verde Escuro -> Claro
+            const gradient = ctx.createLinearGradient(pipe.x, 0, pipe.x + PIPE_WIDTH, 0);
+            gradient.addColorStop(0, '#2E8B57');
+            gradient.addColorStop(0.5, '#3CB371');
+            gradient.addColorStop(1, '#2E8B57');
+
+            // Sombra projetada
+            ctx.fillStyle = 'rgba(0,0,0,0.2)';
+            ctx.fillRect(pipe.x + 8, 0, PIPE_WIDTH - 10, pipe.topHeight);
+            ctx.fillRect(pipe.x + 8, pipe.topHeight + PIPE_GAP, PIPE_WIDTH - 10, canvas.height);
+
+            // Cano Superior
+            ctx.fillStyle = gradient;
+            ctx.fillRect(pipe.x, 0, PIPE_WIDTH, pipe.topHeight);
+            ctx.fillStyle = '#1E5E3A';
+            ctx.fillRect(pipe.x - 5, pipe.topHeight - 25, PIPE_WIDTH + 10, 25); // Borda
+
+            // Cano Inferior
+            ctx.fillStyle = gradient;
+            ctx.fillRect(pipe.x, pipe.topHeight + PIPE_GAP, PIPE_WIDTH, canvas.height);
+            ctx.fillStyle = '#1E5E3A';
+            ctx.fillRect(pipe.x - 5, pipe.topHeight + PIPE_GAP, PIPE_WIDTH + 10, 25); // Borda
+        }
+
+        // === FUNDO ANIMADO ===
+        function drawBackground() {
+            // Céu
+            const skyGradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            skyGradient.addColorStop(0, '#87CEEB');
+            skyGradient.addColorStop(1, '#E0F7FA');
+            ctx.fillStyle = skyGradient;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Nuvens
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.7)';
+            for(let i = 0; i < 6; i++) {
+                let cloudX = (i * 160 + bgX) % (canvas.width + 200) - 50;
+                ctx.beginPath();
+                ctx.arc(cloudX, 60 + i*25, 35, 0, Math.PI * 2);
+                ctx.arc(cloudX + 30, 50 + i*25, 30, 0, Math.PI * 2);
+                ctx.arc(cloudX + 55, 60 + i*25, 25, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            // Chão
+            ctx.fillStyle = '#8D6E63';
+            ctx.fillRect(0, canvas.height - 20, canvas.width, 20);
+            ctx.fillStyle = '#4CAF50';
+            ctx.fillRect(0, canvas.height - 25, canvas.width, 5);
+        }
+
+        // === SONS ===
+        const soundJump = new Howl({ src: ['https://assets.mixkit.co/sfx/preview/mixkit-arcade-game-jump-coin-216.mp3'] });
+        const soundScore = new Howl({ src: ['https://assets.mixkit.co/sfx/preview/mixkit-coin-win-notification-199.mp3'] });
+        const soundHit = new Howl({ src: ['https://assets.mixkit.co/sfx/preview/mixkit-arcade-retro-game-over-213.mp3'] });
+
+        // === FUNÇÕES ===
+        function resetGame() {
+            birdY = canvas.height / 2;
+            birdX = 100;
+            velocity = 0;
+            rotation = 0;
+            pipes = [];
+            score = 0;
+            frameCount = 0;
+            gameState = STATE_PLAYING;
+        }
+
+        function createPipe() {
+            const topHeight = Math.random() * (canvas.height - PIPE_GAP - 150) + 50;
+            pipes.push({
+                x: canvas.width,
+                topHeight: topHeight,
+                counted: false
+            });
+        }
+
+        function update() {
+            if (gameState !== STATE_PLAYING) return;
+
+            // Mover fundo
+            bgX -= bgSpeed;
+
+            // Física
+            velocity += GRAVITY;
+            birdY += velocity;
+
+            // Rotação do pássaro
+            rotation = Math.min(Math.max(velocity * 0.08, -0.5), 0.8);
+
+            // Gerar canos
+            frameCount++;
+            if (frameCount % 75 === 0) {
+                createPipe();
+            }
+
+            // Atualizar canos
+            for (let i = 0; i < pipes.length; i++) {
+                let pipe = pipes[i];
+                pipe.x -= PIPE_SPEED;
+
+                // Pontuação
+                if (!pipe.counted && pipe.x + PIPE_WIDTH < birdX) {
+                    score++;
+                    soundScore.play();
+                    pipe.counted = true;
+                    if(score > highScore) {
+                        highScore = score;
+                        localStorage.setItem('flappyHighScore', highScore);
+                    }
+                }
+
+                // COLISÃO PRECISA (Hitbox Circular)
+                if (
+                    birdX + birdRadius > pipe.x &&
+                    birdX - birdRadius < pipe.x + PIPE_WIDTH
+                ) {
+                    if (
+                        birdY - birdRadius < pipe.topHeight ||
+                        birdY + birdRadius > pipe.topHeight + PIPE_GAP
+                    ) {
+                        gameOver();
+                    }
+                }
+
+                // Remover canos
+                if (pipe.x < -PIPE_WIDTH) {
+                    pipes.splice(i, 1);
+                    i--;
+                }
+            }
+
+            // Colisão com teto e chão
+            if (birdY + birdRadius > canvas.height - 20 || birdY - birdRadius < 0) {
+                gameOver();
+            }
+        }
+
+        function gameOver() {
+            gameState = STATE_GAMEOVER;
+            soundHit.play();
+        }
+
+        function draw() {
+            drawBackground();
+            pipes.forEach(drawPipe);
+            drawBird(birdX, birdY);
+
+            // UI
+            ctx.fillStyle = '#FFF';
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 4;
+            ctx.font = 'bold 45px Arial';
+            
+            if (gameState === STATE_MENU) {
+                ctx.textAlign = 'center';
+                ctx.fillText("FLAPPY BIRD", canvas.width/2, 140);
+                ctx.strokeText("FLAPPY BIRD", canvas.width/2, 140);
+                ctx.font = '22px Arial';
+                ctx.fillText("Toque ou Espaço para voar", canvas.width/2, 190);
+                ctx.strokeText("Toque ou Espaço para voar", canvas.width/2, 190);
+                ctx.fillText(`Recorde: ${highScore}`, canvas.width/2, 235);
+            } 
+            else if (gameState === STATE_PLAYING) {
+                ctx.textAlign = 'left';
+                ctx.fillText(score, 25, 55);
+                ctx.strokeText(score, 25, 55);
+            } 
+            else if (gameState === STATE_GAMEOVER) {
+                ctx.textAlign = 'center';
+                ctx.fillText("FIM DE JOGO", canvas.width/2, canvas.height/2);
+                ctx.strokeText("FIM DE JOGO", canvas.width/2, canvas.height/2);
+                ctx.font = '24px Arial';
+                ctx.fillText(`Pontos: ${score}`, canvas.width/2, canvas.height/2 + 45);
+                ctx.fillText("Toque para jogar", canvas.width/2, canvas.height/2 + 85);
+            }
+        }
+
+        // === CONTROLES ===
+        function handleInput() {
+            if (gameState === STATE_MENU || gameState === STATE_GAMEOVER) {
+                resetGame();
+            } else {
+                velocity = JUMP_FORCE;
+                soundJump.play();
+            }
+        }
+
+        document.addEventListener('keydown', (e) => {
+            if(e.code === 'Space') handleInput();
+        });
+        canvas.addEventListener('click', handleInput);
+
+        // === LOOP ===
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
